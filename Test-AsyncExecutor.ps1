@@ -8,7 +8,7 @@ $timer=[System.Diagnostics.Stopwatch]::StartNew()
 $runId=[guid]::NewGuid().ToString('N')
 $cycle=1
 $Mode='ActiveWeights'
-$cfg=[pscustomobject]@{Version='0.08';Broker='mock';Collection='mock';WriterWarnSeconds=60;MockFail=$false}
+$cfg=[pscustomobject]@{Version='0.09';Broker='mock';Collection='mock';WriterWarnSeconds=60;MockFail=$false}
 $root=Join-Path ([System.IO.Path]::GetTempPath()) ("RdsAsyncTest-"+$runId)
 $activeStatePath=Join-Path $root 'State.json'
 $activeStopPath=Join-Path $root 'STOP'
@@ -101,7 +101,7 @@ function Invoke-ActiveWeightPlan {
 
     # Real journal reader test (no real files or RDS).
     $record=[pscustomobject]@{Host='mock01';Weight=100;SessionLimit=999999;Allowed='Yes'}
-    $journal=[pscustomobject]@{Version='0.08';Broker='mock';Collection='mock';RunId=$runId
+    $journal=[pscustomobject]@{Version='0.09';Broker='mock';Collection='mock';RunId=$runId
         Phase='Prepared';Baseline=@($record);Expected=@($record);Pending=@()}
     $journal | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $activeStatePath -Encoding UTF8
     Assert-Test 'Fresh journal accepted' ((Read-CurrentPilotState).Phase -eq 'Prepared')

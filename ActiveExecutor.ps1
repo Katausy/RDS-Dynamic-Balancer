@@ -67,7 +67,7 @@ function Wait-ActiveExecutor {
         }
         try {
             Write-Heartbeat ([ordered]@{
-                Version='0.08'; Mode=$Mode; RunId=$runId; Cycle=$cycle
+                Version='0.09'; Mode=$Mode; RunId=$runId; Cycle=$cycle
                 Utc=[datetimeoffset]::UtcNow.ToString('o'); State='Stopping'
                 WriterBusy=$true; WriterCycle=$Worker.Cycle; WriterOverdue=$Worker.TimeoutReported
             })

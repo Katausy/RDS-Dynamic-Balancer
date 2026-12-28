@@ -71,7 +71,7 @@ function Set-ActiveAdmission {
 function Assert-WmiWeights { param($Records) }
 function Assert-WmiAdmission { param($Records) }
 $baseline=@((Record A 100),(Record B 100))
-$state=[pscustomobject]@{Version='0.08';Broker=$cfg.Broker;Collection=$cfg.Collection;Phase='Prepared';Baseline=$baseline;Expected=$baseline;Pending=@();DrainSince=[pscustomobject]@{};UpdatedUtc=$now.ToString('o')}
+$state=[pscustomobject]@{Version='0.09';Broker=$cfg.Broker;Collection=$cfg.Collection;Phase='Prepared';Baseline=$baseline;Expected=$baseline;Pending=@();DrainSince=[pscustomobject]@{};UpdatedUtc=$now.ToString('o')}
 $desired=@((Record A 30 No),(Record B 100))
 $thrown=$false
 try { Invoke-VerifiedWeightWrite $state (Get-ActiveSnapshot) $desired POLICY $desired } catch { $thrown=$true }

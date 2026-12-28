@@ -3,103 +3,50 @@
 param(
     [string]$ConfigPath = (Join-Path $PSScriptRoot 'Config.json'),
     [ValidateRange(0,1000000)][int]$Cycles = 0,
-    [ValidateSet('Monitor','DryRun','ActiveWeights','Rollback')][string]$Mode = 'Monitor',
+    [ValidateSet('Setup','Check','Monitor','DryRun','ActiveWeights','Rollback')][string]$Mode = 'DryRun',
+    [switch]$NonInteractive,
     [switch]$ConfirmActiveWeights,
     [switch]$AllowContinuousActiveWeights,
     [switch]$AllowActiveDrain
 )
-# v0.08: explicit finite or continuous ActiveWeights and rollback.
+# v0.09: explicit finite or continuous ActiveWeights and rollback.
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -ne 'Desktop') { throw 'Use Windows PowerShell 5.1 (Desktop).' }
 $cyclesExplicit=$PSBoundParameters.ContainsKey('Cycles')
 . (Join-Path $PSScriptRoot 'RunAuthorization.ps1')
 Assert-RunAuthorization -Mode $Mode -Cycles $Cycles -CyclesExplicit $cyclesExplicit -Confirm ([bool]$ConfirmActiveWeights) -Continuous ([bool]$AllowContinuousActiveWeights)
+. (Join-Path $PSScriptRoot 'ConfigValidation.ps1')
+. (Join-Path $PSScriptRoot 'Setup.ps1')
+$ConfigPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ConfigPath)
+if ($Mode -eq 'Setup' -or (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf) -and -not $PSBoundParameters.ContainsKey('Mode'))) {
+    if ($NonInteractive -or -not [Environment]::UserInteractive) { throw 'Configuration missing or Setup needs an interactive session. Run -Mode Setup interactively first.' }
+    if ($ConfirmActiveWeights -or $AllowActiveDrain -or $AllowContinuousActiveWeights) { throw 'Setup cannot use active-operation switches.' }
+    Invoke-BalancerSetup -Path $ConfigPath
+    return
+}
+if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { throw "Configuration not found: $ConfigPath. Run -Mode Setup interactively first." }
 $cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+if ($Mode -eq 'Check') {
+    if ($AllowActiveDrain -or $ConfirmActiveWeights -or $AllowContinuousActiveWeights) { throw 'Check cannot use active-operation switches.' }
+    Assert-BalancerConfig -cfg $cfg
+    Invoke-BalancerCheck -Config $cfg
+    return
+}
 if ($AllowActiveDrain -and $Mode -ne 'ActiveWeights') { throw '-AllowActiveDrain requires ActiveWeights.' }
 $cfg | Add-Member -NotePropertyName EnableActiveDrain -NotePropertyValue ([bool]$AllowActiveDrain) -Force
-foreach ($key in @('ActiveDrainCpuPercent','ActiveReopenCpuPercent','ActiveMaxDrainPercent','InputDelayPollSeconds')) {
-    $v=$cfg.$key
-    if ($null -eq $v -or $v -isnot [ValueType] -or $v -lt 1 -or [math]::Floor($v) -ne $v) { throw "Invalid config: $key" }
-}
-if ($cfg.ActiveDrainCpuPercent -gt 100 -or $cfg.ActiveReopenCpuPercent -ge $cfg.ActiveDrainCpuPercent -or
-    $cfg.ActiveMaxDrainPercent -gt 50 -or $cfg.InputDelayPollSeconds -lt $cfg.PollSeconds) { throw 'Invalid drain/delay configuration.' }
+Assert-BalancerConfig -cfg $cfg -Mode $Mode
 . (Join-Path $PSScriptRoot 'SafeIO.ps1')
 . (Join-Path $PSScriptRoot 'InputDelay.ps1')
 $script:RdsLogUnavailable=$false
 $failed=$false
 $delayWorkers=@{}
 $nextDelay=0.0
-foreach ($key in @('PollSeconds','BrokerPollSeconds','CimOperationTimeoutSeconds',
-    'BatchBudgetSeconds','BrokerStartupTimeoutSeconds','HistorySeconds',
-    'ShortWindowSeconds','LongWindowSeconds','RetentionDays')) {
-    $v = $cfg.$key
-    if ($null -eq $v -or $v -isnot [ValueType] -or $v -lt 1 -or [math]::Floor($v) -ne $v) {
-        throw "Invalid config: $key"
-    }
-}
-if (-not $cfg.Broker -or -not $cfg.Collection -or
-    $cfg.BatchBudgetSeconds -ge $cfg.PollSeconds -or
-    $cfg.BrokerPollSeconds -lt $cfg.PollSeconds -or
-    $cfg.ShortWindowSeconds -lt (2 * $cfg.PollSeconds) -or
-    $cfg.LongWindowSeconds -lt $cfg.ShortWindowSeconds -or
-    $cfg.HistorySeconds -lt $cfg.LongWindowSeconds -or
-    $cfg.MinimumCoverage -le 0 -or $cfg.MinimumCoverage -gt 1 -or
-    $cfg.CpuLowPercent -lt 0 -or $cfg.CpuHighPercent -gt 100 -or
-    $cfg.CpuHighPercent -le $cfg.CpuLowPercent) { throw 'Inconsistent configuration.' }
-
-if ($Mode -in @('DryRun','ActiveWeights')) {
-    foreach ($key in @('PlanSeconds','PolicyMaxBrokerAgeSeconds','WeightNormal','WeightMedium',
-         'WeightHigh','WeightHot','WeightMediumCpu','WeightHighCpu','WeightHysteresis',
-         'ReserveCpuPercent','MinHealthyOpen','MaxNewDrainsPerPlan','MinDrainSeconds',
-         'MinFullWeightHosts','MaxDrainedHosts','FullWeightReserveCpuPercent','FullWeightReserveInstantCpuPercent')) {
-        $v = $cfg.$key
-        if ($null -eq $v -or $v -isnot [ValueType] -or $v -lt 1 -or [math]::Floor($v) -ne $v) {
-            throw "Invalid dry-run configuration: $key"
-        }
-    }
-    if ($cfg.PlanSeconds -lt $cfg.PollSeconds -or
-        $cfg.WeightNormal -gt 10000 -or $cfg.WeightMedium -ge $cfg.WeightNormal -or
-        $cfg.WeightHigh -ge $cfg.WeightMedium -or $cfg.WeightHot -ge $cfg.WeightHigh -or
-        $cfg.WeightMediumCpu -le $cfg.WeightHysteresis -or
-        $cfg.WeightHighCpu -le $cfg.WeightMediumCpu -or $cfg.CpuHighPercent -le $cfg.WeightHighCpu -or
-        $cfg.ReserveCpuPercent -ge $cfg.CpuHighPercent -or $cfg.MinHealthyOpen -lt 2 -or
-        $cfg.PolicyMaxBrokerAgeSeconds -lt $cfg.BrokerPollSeconds -or
-        $cfg.MinFullWeightHosts -lt 2 -or
-        $cfg.MaxNewDrainsPerPlan -gt $cfg.MaxDrainedHosts -or
-        $cfg.FullWeightReserveCpuPercent -gt $cfg.ReserveCpuPercent -or
-        $cfg.FullWeightReserveCpuPercent -ge $cfg.WeightHighCpu -or
-        $cfg.FullWeightReserveInstantCpuPercent -gt 100 -or
-        $cfg.FullWeightReserveInstantCpuPercent -le $cfg.FullWeightReserveCpuPercent) {
-        throw 'Inconsistent dry-run configuration.'
-    }
-    . (Join-Path $PSScriptRoot 'DryRun.ps1')
-}
+if ($Mode -in @('DryRun','ActiveWeights')) { . (Join-Path $PSScriptRoot 'DryRun.ps1') }
 $activeStatePath = Join-Path $PSScriptRoot 'State.json'
 $activeStopPath = Join-Path $PSScriptRoot 'STOP'
 $activeState = $null
-if ($Mode -in @('ActiveWeights','Rollback')) {
-    if (-not $cfg.LegacyTaskName -or $cfg.ActiveMinWeight -notin @($cfg.WeightHot,$cfg.WeightHigh,$cfg.WeightMedium,$cfg.WeightNormal)) {
-        throw 'Invalid active pilot configuration.'
-    }
-    if ($null -eq $cfg.WriterWarnSeconds -or $cfg.WriterWarnSeconds -isnot [ValueType] -or
-        $cfg.WriterWarnSeconds -lt $cfg.PlanSeconds -or [math]::Floor($cfg.WriterWarnSeconds) -ne $cfg.WriterWarnSeconds) {
-        throw 'Invalid WriterWarnSeconds.'
-    }
-    if ($Mode -eq 'ActiveWeights') {
-        foreach ($key in @('WeightRecoverySeconds','DegradedExitPlans','DegradedPreferenceCpuPoints','DegradedMaxInstantCpuPercent')) {
-            $v=$cfg.$key
-            if ($null -eq $v -or $v -isnot [ValueType] -or $v -lt 1 -or [math]::Floor($v) -ne $v) { throw "Invalid active policy config: $key" }
-        }
-        if ($cfg.WeightRecoverySeconds -lt $cfg.PlanSeconds -or
-            $cfg.DegradedExitPlans -lt 2 -or $cfg.DegradedPreferenceCpuPoints -gt 20 -or
-            $cfg.DegradedMaxInstantCpuPercent -gt 100 -or $cfg.DegradedMaxInstantCpuPercent -lt $cfg.FullWeightReserveInstantCpuPercent -or
-            $cfg.ActiveMinWeight -ne $cfg.WeightHigh -or $cfg.ActiveMinWeight -ge $cfg.WeightMedium) {
-            throw 'Inconsistent degraded weight policy configuration.'
-        }
-    }
-    . (Join-Path $PSScriptRoot 'ActiveWeights.ps1')
-}
+if ($Mode -in @('ActiveWeights','Rollback')) { . (Join-Path $PSScriptRoot 'ActiveWeights.ps1') }
 $shadow = @{}
 $runId = [guid]::NewGuid().ToString('N')
 $logDir = Join-Path $PSScriptRoot 'Logs'
@@ -281,7 +228,7 @@ try {
     catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
     if (-not $ownsMutex) { throw 'Another monitor instance is running.' }
     [void](New-Item -ItemType Directory -Path $logDir -Force)
-    Write-Event INFO ("v0.08 $Mode start; Cycles=$Cycles; ContinuousActiveWeights=$([bool]$AllowContinuousActiveWeights); Config=" + ($cfg | ConvertTo-Json -Compress))
+    Write-Event INFO ("v0.09 $Mode start; Cycles=$Cycles; ContinuousActiveWeights=$([bool]$AllowContinuousActiveWeights); Config=" + ($cfg | ConvertTo-Json -Compress))
     if ($Mode -in @('ActiveWeights','Rollback')) { Import-Module RemoteDesktop -ErrorAction Stop }
     if ($Mode -eq 'Rollback') {
         if (-not (Test-Path -LiteralPath $activeStatePath)) { throw 'State.json not found.' }
@@ -500,7 +447,7 @@ try {
         Write-Event INFO "Cycle=$cycle Hosts=$($rows.Count) ValidCPU=$($valid.Count) CPUavg=$avg CPUmax=$max ReadyHot=$hot BrokerFresh=$brokerFresh Duration=$duration sec"
         $rows | Select-Object Host,Status,Cpu,CpuAvgShort,CpuAvgLong,AvailableMB,Sessions,Weight,NewConnectionAllowed | Format-Table -AutoSize | Out-Host
         Write-Heartbeat ([ordered]@{
-            Version='0.08'; Mode=$Mode; RunId=$runId; Cycle=$cycle
+            Version='0.09'; Mode=$Mode; RunId=$runId; Cycle=$cycle
             Utc=([datetimeoffset]::UtcNow.ToString('o')); State='Running'
             Hosts=$rows.Count; ValidCPU=$valid.Count; BrokerFresh=$brokerFresh
             LastBrokerSuccessUtc=$lastBrokerOk.ToString('o'); DurationSeconds=$duration
@@ -536,7 +483,7 @@ try {
     }
     Write-Event INFO "$Mode complete: cycles=$cycle"
     Write-Heartbeat ([ordered]@{
-        Version='0.08'; Mode=$Mode; RunId=$runId; Cycle=$cycle
+        Version='0.09'; Mode=$Mode; RunId=$runId; Cycle=$cycle
         Utc=([datetimeoffset]::UtcNow.ToString('o')); State='Completed'
     })
 } catch {
@@ -574,7 +521,7 @@ try {
                 if ($Mode -in @('ActiveWeights','Rollback') -and (Test-Path -LiteralPath $activeStatePath)) {
                     $phase=(Get-Content -LiteralPath $activeStatePath -Raw | ConvertFrom-Json).Phase
                 }
-                Write-Heartbeat ([ordered]@{Version='0.08';Mode=$Mode;RunId=$runId;Cycle=$cycle;Utc=[datetimeoffset]::UtcNow.ToString('o');State='Failed';JournalPhase=$phase})
+                Write-Heartbeat ([ordered]@{Version='0.09';Mode=$Mode;RunId=$runId;Cycle=$cycle;Utc=[datetimeoffset]::UtcNow.ToString('o');State='Failed';JournalPhase=$phase})
             } catch { Write-Host "Final heartbeat failed: $($_.Exception.Message)" }
         }
         if ($ownsMutex) { $mutex.ReleaseMutex() }

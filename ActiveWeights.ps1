@@ -4,6 +4,8 @@
 if (-not (Get-Variable RdsLogUnavailable -Scope Script -ErrorAction SilentlyContinue)) { $script:RdsLogUnavailable=$false }
 # Verified weights and owned admission only; never changes SessionLimit.
 function Assert-LegacyTaskDisabled {
+    # Empty means the operator explicitly confirmed no competing controller.
+    if ([string]::IsNullOrWhiteSpace($cfg.LegacyTaskName)) { return }
     $task = Get-ScheduledTask -TaskName $cfg.LegacyTaskName -ErrorAction Stop
     if (@($task).Count -ne 1 -or $task.State -ne 'Disabled') {
         throw 'Legacy scheduled task must be disabled and not running.'
@@ -77,7 +79,7 @@ function Save-ActiveState {
 function Read-CurrentPilotState {
     param([switch]$AllowPending)
     $state=Invoke-IoRetry { Get-Content -LiteralPath $activeStatePath -Raw | ConvertFrom-Json }
-    if ($state.Version -ne '0.08' -or $state.Broker -ne $cfg.Broker -or
+    if ($state.Version -ne '0.09' -or $state.Broker -ne $cfg.Broker -or
         $state.Collection -ne $cfg.Collection -or $state.RunId -ne $runId -or
         @($state.Baseline).Count -eq 0 -or @($state.Expected).Count -ne @($state.Baseline).Count) {
         throw 'Pilot journal identity or membership mismatch.'
@@ -107,6 +109,7 @@ function Initialize-ActivePilot {
         if ($old.Phase -ne 'Restored') { throw 'Unresolved previous state; run explicit Rollback first.' }
     }
     $snap = Get-ActiveSnapshot
+    if ($snap.Records.Count -lt [math]::Max($cfg.MinHealthyOpen,$cfg.MinFullWeightHosts)) { throw 'Too few session hosts for configured minimum reserve.' }
     if (@($snap.Records | Where-Object Weight -ne $cfg.WeightNormal).Count -gt 0) {
         throw 'Pilot requires all initial broker weights to equal WeightNormal. Review manually.'
     }
@@ -115,7 +118,7 @@ function Initialize-ActivePilot {
     $backupDir=Join-Path $PSScriptRoot 'Backup'
     [void](New-Item -ItemType Directory -Path $backupDir -Force)
     $state=[pscustomobject][ordered]@{
-        Version='0.08'; Broker=$cfg.Broker; Collection=$cfg.Collection
+        Version='0.09'; Broker=$cfg.Broker; Collection=$cfg.Collection
         RunId=$runId; Phase='Prepared'; Baseline=@($snap.Records)
         Expected=@($snap.Records); Pending=@(); DrainSince=[pscustomobject]@{}; UpdatedUtc=[datetimeoffset]::UtcNow.ToString('o')
     }
@@ -221,7 +224,7 @@ function Invoke-ActiveRollback {
     }
     Assert-LegacyTaskDisabled
     if ($State.Broker -ne $cfg.Broker -or $State.Collection -ne $cfg.Collection -or
-        $State.Version -ne '0.08' -or @($State.Baseline).Count -eq 0) {
+        $State.Version -ne '0.09' -or @($State.Baseline).Count -eq 0) {
         throw 'State identity mismatch; manual recovery required.'
     }
     $snap=Get-ActiveSnapshot
@@ -246,7 +249,7 @@ function Invoke-ActiveRollback {
     $State.Phase='Restored'
     $State.UpdatedUtc=[datetimeoffset]::UtcNow.ToString('o')
     Save-ActiveState $State
-    Write-Event INFO 'ROLLBACK VERIFIED: baseline restored; legacy task remains disabled.'
+    Write-Event INFO 'ROLLBACK VERIFIED: baseline restored.'
 }
 
 function Invoke-ActiveWeightPlan {

@@ -26,7 +26,7 @@
   "MinHealthyOpen": 2,
   "MaxNewDrainsPerPlan": 1,
   "MinDrainSeconds": 300,
-  "LegacyTaskName": "ExampleDisabledLegacyTask",
+  "LegacyTaskName": "",
   "ActiveMinWeight": 30,
   "MinFullWeightHosts": 2,
   "MaxDrainedHosts": 2,
