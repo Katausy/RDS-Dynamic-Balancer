@@ -1,0 +1,14 @@
+# Per-deployment configuration and runtime data
+Config.json
+.env
+Logs/
+Backup/
+State.json
+State.json.*
+STOP
+Heartbeat.json
+Heartbeat-*.tmp
+Heartbeat-*.bak
+*.log
+*.csv
+.rds-config-*.tmp
