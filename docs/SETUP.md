@@ -15,6 +15,15 @@ a collection (including controllers on other machines). The original
 machine-local mutex prevents multiple runs on this management machine,
 not distributed concurrency.
 
+After verifying the provenance and reviewing the downloaded scripts, if Windows
+has marked them as Internet downloads, remove that mark from the reviewed
+PowerShell files in the new directory. This does not change the execution
+policy or authorize running untrusted code.
+
+```powershell
+Get-ChildItem *.ps1 | Unblock-File
+```
+
 Run offline tests in Windows PowerShell 5.1 first:
 
 ```powershell
@@ -62,6 +71,22 @@ DryRun is the default when configured. It is the legacy read-only shadow
 planner, NOT a full simulation of v0.08/v0.09 ActiveWeights or active Drain.
 Replay-ActivePolicy.ps1 is the pure weight-policy replay; neither writes to RDS.
 Probe-InputDelay.ps1 requires a ComputerName and is optional, read-only.
+
+## Validation status
+
+On 2026-12-28 all nine offline test suites passed in Windows PowerShell
+5.1, including the topology recommendation, configuration save/validation,
+policy, authorization, asynchronous writer, rollback simulation, and log
+resilience tests. Setup and Check both completed against a live ten-host
+RDS collection: all ten CPU/RAM, broker/WMI weight and admission reads
+succeeded. The wizard generated the complete local configuration with
+the proposed 20% active Drain cap.
+
+The previous active controller was still running. The warning about
+initial weights differing from WeightNormal was expected and is not
+a read-only check failure. This does not verify live write permissions
+or active operation of v0.09. The test log, real config, hostnames and
+other deployment-specific data are not included.
 
 ## Active pilot (only after test and access assessment)
 
