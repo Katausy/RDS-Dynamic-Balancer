@@ -8,7 +8,20 @@ RDS Dynamic Balancer complements the native RD Connection Broker. Instead of rel
 
 **The goal is not to distribute sessions equally, but to distribute incoming workload according to the available capacity of the farm.**
 
-> **Development status:** The PowerShell v0.08 implementation has been tested in an operating RDS collection. This repository is being prepared for general-purpose distribution; executable source code and installation instructions are not yet published. The features and example values below describe the tested prototype, not an available public release.
+> **Development status:** The PowerShell v0.08 implementation has been tested in an operating RDS collection. The v0.09 development branch includes the sanitized implementation, a first-run setup wizard and offline test scripts. See [setup and validation](docs/SETUP.md). All nine offline test suites passed on Windows PowerShell 5.1, and Setup and Check completed successfully against a live ten-host RDS collection on 2026-12-28. An active v0.09 pilot and recovery validation are still pending. The operational statistics below describe v0.08.
+
+## Quick start (development candidate)
+
+Download and extract into a new directory. Inspect the source and verify that it came from a trusted copy of this repository. If Windows has marked the downloaded scripts as coming from the Internet, unblock only the reviewed PowerShell files in that directory:
+
+```powershell
+Get-ChildItem *.ps1 | Unblock-File
+.\Run-Tests.ps1
+.\RDS-Dynamic-Balancer.ps1 -Mode Setup
+.\RDS-Dynamic-Balancer.ps1 -Mode Check
+```
+
+See [setup and validation](docs/SETUP.md) before any active pilot. Never run two active controllers against the same collection.
 
 ## Why this project exists
 
@@ -79,11 +92,12 @@ The implementation records decisions, reasons, write outcomes and health informa
 | CPU high / low policy thresholds | 60% / 40% |
 | Active Drain / reopen CPU thresholds | 80% / 60% |
 | Minimum healthy full-weight hosts | 2 |
-| Maximum drained hosts | 2 |
+| Legacy DryRun maximum drained hosts | 2 |
+| Active Drain percentage cap | 50% (5 of 10 hosts) |
 | Maximum new drains per plan | 1 |
 | Minimum drain interval | 300 s |
 
-These values are a tested starting point for one collection, not recommended defaults for every environment. The intended setup wizard will suggest topology-dependent limits and let the administrator review or override the policy before activation.
+These values are a tested starting point for one collection, not recommended defaults for every environment. The v0.09 setup wizard suggests topology-dependent limits and allows review or override before saving the local configuration. In a ten-host collection it suggests a more conservative active Drain cap of 20% (two hosts). Legacy DryRun and ActiveWeights use different admission policies; DryRun is not an exact active-policy preview.
 
 ## Field-test results (v0.08)
 
@@ -126,7 +140,7 @@ Precise permission delegation for RDS write operations and a dedicated Windows s
 | v0.12 | Public release preparation, installation guide and bilingual documentation |
 | v1.0 | Dedicated Windows service, with controlled startup, shutdown and recovery |
 
-The version list is a development plan, not a release schedule. No install or run commands are provided until the corresponding implementation is published.
+The version list is a development plan, not a release schedule. See [setup and validation](docs/SETUP.md) for the development candidate. Run the offline test suite and complete supervised validation before active operation.
 
 ## License
 
